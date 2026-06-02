@@ -41,6 +41,7 @@
         .btn-bar button {padding: 10px 24px;border: none;border-radius: 6px;cursor: pointer;font-size: 14px;display: flex;align-items: center;gap: 6px;}
         .add-order-btn {background: #2980b9;color: #fff;}
         .export-btn {background: #27ae60;color: #fff;}
+        .del-user-btn {background:#e74c3c;color:white;border:none;padding:6px 12px;border-radius:4px;cursor:pointer;}
 
         /* 筛选区域 */
         .date-filter-area,.search-area,.backup-area {margin: 20px 0;padding: 10px;background: #f8f9fa;border-radius: 8px;display: flex;align-items: center;gap: 10px;flex-wrap: wrap;}
@@ -125,6 +126,7 @@
                 <div class="nav-menu">
                     <button class="active" onclick="switchPage('orderPage',this)"><i class="fa-solid fa-file-pen"></i>订单录单</button>
                     <button onclick="switchPage('statPage',this)"><i class="fa-solid fa-chart-simple"></i>数据统计</button>
+                    <button id="adminMenu" onclick="switchPage('adminPage',this)" style="display:none;background:#9b59b6;color:white"><i class="fa-solid fa-user-shield"></i>子账号管理</button>
                 </div>
                 <div class="order-count-tag">当前筛选单量：<span id="topOrderCount">0</span> 单</div>
                 <div class="user-info">
@@ -213,6 +215,12 @@
                     <input type="date" id="statStartDate">
                     <label>结束日期：</label>
                     <input type="date" id="statEndDate">
+
+                    <!-- 母账号子公司筛选 -->
+                    <div id="subUserFilterBox" style="display:none;margin-left:10px;">
+                        <label>子账号筛选：</label>
+                        <select id="subUserFilter" onchange="calcRangeData()"></select>
+                    </div>
                 </div>
                 <div class="btn-bar">
                     <button class="export-btn" onclick="exportStatData()"><i class="fa-solid fa-download"></i> 导出统计报表</button>
@@ -226,6 +234,28 @@
                 <div class="chart-box"><canvas id="saleChart"></canvas></div>
                 <div class="total-all" id="allTotal">全部累计：订单总数 0 单 | 总销售额 ¥0 | 总成本 ¥0 | 总利润 ¥0</div>
             </div>
+
+            <!-- ====================== 新增：子账号管理页面 ====================== -->
+            <div class="page" id="adminPage">
+                <h3 class="page-title"><i class="fa-solid fa-users"></i> 子账号管理（仅admin可见）</h3>
+                <div style="background:#fceaea;padding:10px 15px;border-radius:6px;margin-bottom:20px;">
+                    <strong>⚠ 警告：删除子账号会同时删除该账号所有订单数据，无法恢复！</strong>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>账号</th>
+                                <th>角色</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="userListTable"></tbody>
+                    </table>
+                </div>
+            </div>
+            <!-- ================================================================= -->
+
         </div>
 
         <!-- 新增订单弹窗 -->
@@ -356,21 +386,24 @@
         }
 
         // 初始化本地存储
-        let userStr = localStorage.getItem("userList");
-        let orderStr = localStorage.getItem("allOrderData");
-        userList = userStr ? safeParseJSON(userStr) : [];
-        allOrderData = orderStr ? safeParseJSON(orderStr) : {};
+        function initStorage(){
+            let userStr = localStorage.getItem("userList");
+            let orderStr = localStorage.getItem("allOrderData");
+            userList = userStr ? safeParseJSON(userStr) : [];
+            allOrderData = orderStr ? safeParseJSON(orderStr) : {};
 
-        const defaultUser = { user: "admin", pwd: "123456" };
-        if (!Array.isArray(userList)) userList = [];
-        if (!userList.find(u => u.user === defaultUser.user)) {
-            userList.push(defaultUser);
-            localStorage.setItem("userList", JSON.stringify(userList));
+            const defaultUser = { user: "admin", pwd: "123456" };
+            if (!Array.isArray(userList)) userList = [];
+            if (!userList.find(u => u.user === defaultUser.user)) {
+                userList.push(defaultUser);
+                localStorage.setItem("userList", JSON.stringify(userList));
+            }
+            if (!allOrderData.admin) allOrderData.admin = [];
         }
-        if (!allOrderData[defaultUser.user]) allOrderData[defaultUser.user] = [];
 
-        // 页面加载自动登录
+        // 页面加载
         window.onload = function () {
+            initStorage();
             let loginUser = localStorage.getItem("currentLogin");
             if (loginUser) {
                 currentAccount = loginUser;
@@ -405,6 +438,7 @@
             userList.push({ user: u, pwd: p });
             localStorage.setItem("userList", JSON.stringify(userList));
             allOrderData[u] = [];
+            localStorage.setItem("allOrderData", JSON.stringify(allOrderData));
             alert("注册成功，请登录");
             showLogin();
         }
@@ -432,6 +466,15 @@
             document.getElementById("loginWrap").style.display = "none";
             document.getElementById("mainSystem").style.display = "block";
             document.getElementById("currUser").innerText = currentAccount;
+            
+            // ====== 仅admin显示管理菜单 ======
+            if(currentAccount === "admin"){
+                document.getElementById("adminMenu").style.display = "inline-flex";
+                document.getElementById("subUserFilterBox").style.display = "flex";
+                renderSubUserFilter();
+                renderUserList();
+            }
+            
             renderOrder();
             calcAllTotal();
             calcRangeData();
@@ -454,10 +497,18 @@
             if (pageId === "statPage") calcRangeData();
         }
 
-        // 获取当前账号订单
+        // 获取当前账号订单 —— 母账号 admin 看全部
         function getCurrData() {
+            if (currentAccount === "admin") {
+                let all = [];
+                for (let user in allOrderData) {
+                    all = all.concat(allOrderData[user] || []);
+                }
+                return all;
+            }
             return allOrderData[currentAccount] || [];
         }
+        
         // 保存数据到本地
         function saveData() {
             localStorage.setItem("allOrderData", JSON.stringify(allOrderData));
@@ -544,9 +595,12 @@
                 checkIn: inD, checkOut: outDate,
                 sale: totalSale.toFixed(2), cost: totalCost.toFixed(2),
                 remark: first.querySelector(".remark").value.trim(),
-                status: "pending", subList: subList, createTime: createTime
+                status: "pending", subList: subList, createTime: createTime,
+                owner: currentAccount
             };
-            getCurrData().push(newOrder);
+
+            if (!allOrderData[currentAccount]) allOrderData[currentAccount] = [];
+            allOrderData[currentAccount].push(newOrder);
             saveData();
             renderOrder(); calcAllTotal(); calcRangeData();
             closeOrderModal();
@@ -556,30 +610,37 @@
         // 主列表状态、删除、编辑
         function changeStatus(idx) {
             let list = filterOrderList;
-            let curr = getCurrData();
-            let real = curr.findIndex(x => x.mainId === list[idx].mainId);
+            let item = list[idx];
+            let owner = item.owner || "admin";
             let arr = ["pending","coord","done"];
-            let now = arr.indexOf(curr[real].status);
-            curr[real].status = arr[(now+1)%3];
+            let now = arr.indexOf(item.status);
+            item.status = arr[(now+1)%3];
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
+            if (realIdx > -1) targetList[realIdx].status = item.status;
             saveData(); renderOrder();
         }
         function delMainOrder(idx) {
             if(!confirm("确定删除该订单？")) return;
             let list = filterOrderList;
-            let curr = getCurrData();
-            let real = curr.findIndex(x => x.mainId === list[idx].mainId);
-            curr.splice(real,1);
+            let item = list[idx];
+            let owner = item.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
+            if (realIdx > -1) targetList.splice(realIdx, 1);
             saveData(); renderOrder(); calcAllTotal(); calcRangeData();
         }
         function editMainData(idx,key,val) {
             let list = filterOrderList;
-            let curr = getCurrData();
-            let real = curr.findIndex(x => x.mainId === list[idx].mainId);
-            curr[real][key] = val;
+            let item = list[idx];
+            let owner = item.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
+            if (realIdx > -1) targetList[realIdx][key] = val;
             saveData();
         }
 
-        // ========== 1.订单列表搜索改为【完全精确匹配】 ==========
+        // 搜索
         function getFilterList() {
             let list = getCurrData();
             let fType = document.getElementById("dateFilterType").value;
@@ -597,7 +658,6 @@
                     dPass = targetDate >= sD && targetDate <= eD;
                 }
                 let sPass = true;
-                // 完全精确匹配
                 if(sVal) sPass = (item.hotel === sVal) || (item.orderNo === sVal);
                 if(sGuest && sPass) sPass = (item.guest === sGuest);
                 if(sRoom && sPass) sPass = (item.roomType === sRoom);
@@ -633,8 +693,9 @@
                 let sText = getStatusText(item.status);
                 let sClass = "status-"+item.status;
                 let pClass = getProfitClass(profit);
+                let ownerLabel = currentAccount === "admin" ? `(${item.owner || "admin"})` : "";
                 html += `<tr>
-                    <td contenteditable="true" onblur="editMainData(${idx},'orderNo',this.innerText)">${item.orderNo}</td>
+                    <td contenteditable="true" onblur="editMainData(${idx},'orderNo',this.innerText)">${item.orderNo} ${ownerLabel}</td>
                     <td contenteditable="true" onblur="editMainData(${idx},'hotel',this.innerText)">${item.hotel}</td>
                     <td contenteditable="true" onblur="editMainData(${idx},'roomType',this.innerText)">${item.roomType}</td>
                     <td contenteditable="true" onblur="editMainData(${idx},'breakfast',this.innerText)">${item.breakfast}</td>
@@ -726,20 +787,23 @@
                 confirmNo: "",
                 lineStatus: "pending"
             };
-            let realData = getCurrData();
-            let realIdx = realData.findIndex(d => d.mainId === mainItem.mainId);
-            realData[realIdx].subList.push(newSub);
+            let owner = mainItem.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
+            if (realIdx > -1) targetList[realIdx].subList.push(newSub);
             saveData();
             renderDayDetail(idx);
         }
 
-        // 详情保存后主页面、统计同步刷新
+        // 详情保存
         function saveDetailData() {
             let mIdx = document.getElementById("currMainIdx").value;
             let mainItem = filterOrderList[mIdx];
-            let realData = getCurrData();
-            let realIdx = realData.findIndex(d => d.mainId === mainItem.mainId);
-            let subList = realData[realIdx].subList;
+            let owner = mainItem.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
+            if (realIdx === -1) { alert("数据异常"); return; }
+            let subList = targetList[realIdx].subList;
             let rows = document.querySelectorAll("#dayDetailList tr");
 
             for(let i=0; i<subList.length; i++){
@@ -763,8 +827,8 @@
                 totalSale += parseFloat(s.sale)||0;
                 totalCost += parseFloat(s.cost)||0;
             });
-            realData[realIdx].sale = totalSale.toFixed(2);
-            realData[realIdx].cost = totalCost.toFixed(2);
+            targetList[realIdx].sale = totalSale.toFixed(2);
+            targetList[realIdx].cost = totalCost.toFixed(2);
 
             saveData();
             alert("明细保存成功");
@@ -775,27 +839,31 @@
         }
         function updateConfirmNo(mIdx, sIdx, val) {
             let mainItem = filterOrderList[mIdx];
-            let realData = getCurrData();
-            let realIdx = realData.findIndex(d => d.mainId === mainItem.mainId);
-            realData[realIdx].subList[sIdx].confirmNo = val;
+            let owner = mainItem.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
+            if (realIdx > -1) targetList[realIdx].subList[sIdx].confirmNo = val;
             saveData();
         }
         function changeLineStatus(mIdx, sIdx) {
             let mainItem = filterOrderList[mIdx];
-            let realData = getCurrData();
-            let realIdx = realData.findIndex(d => d.mainId === mainItem.mainId);
+            let owner = mainItem.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
+            if (realIdx === -1) return;
             let arr = ["pending","coord","done"];
-            let now = arr.indexOf(realData[realIdx].subList[sIdx].lineStatus);
-            realData[realIdx].subList[sIdx].lineStatus = arr[(now + 1) % 3];
+            let now = arr.indexOf(targetList[realIdx].subList[sIdx].lineStatus);
+            targetList[realIdx].subList[sIdx].lineStatus = arr[(now + 1) % 3];
             saveData();
             renderDayDetail(mIdx);
         }
         function delDayLine(mIdx, sIdx) {
             if(!confirm("确定删除该条明细？")) return;
             let mainItem = filterOrderList[mIdx];
-            let realData = getCurrData();
-            let realIdx = realData.findIndex(d => d.mainId === mainItem.mainId);
-            realData[realIdx].subList.splice(sIdx, 1);
+            let owner = mainItem.owner || "admin";
+            let targetList = allOrderData[owner] || [];
+            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
+            if (realIdx > -1) targetList[realIdx].subList.splice(sIdx, 1);
             saveData();
             renderDayDetail(mIdx);
         }
@@ -814,12 +882,26 @@
                 `全部累计：订单总数 ${count} 单 | 总销售额 ¥${formatNumShow(sale)} | 总成本 ¥${formatNumShow(cost)} | 总利润 ¥${formatNumShow(profit)}`;
         }
 
-        // ========== 2.数据统计独立按自身日历筛选计算，与订单录单数据同源同步 ==========
+        // 渲染子账号筛选器
+        function renderSubUserFilter(){
+            let sel = document.getElementById("subUserFilter");
+            sel.innerHTML = `<option value="">全部子账号</option>`;
+            userList.forEach(u=>{
+                sel.innerHTML += `<option value="${u.user}">${u.user}</option>`;
+            })
+        }
+
+        // 统计筛选（支持子账号筛选）
         function getStatFilterList(){
             let list = getCurrData();
             let fType = document.getElementById("statFilterType").value;
             let sD = document.getElementById("statStartDate").value;
             let eD = document.getElementById("statEndDate").value;
+            let subUser = document.getElementById("subUserFilter")?.value || "";
+
+            if(subUser && currentAccount === "admin"){
+                list = allOrderData[subUser] || [];
+            }
 
             return list.filter(item=>{
                 if(!fType || !sD || !eD) return true;
@@ -827,6 +909,8 @@
                 return targetDate >= sD && targetDate <= eD;
             });
         }
+
+        // 统计计算
         function calcRangeData() {
             let list = getStatFilterList();
             let count = list.length;
@@ -854,6 +938,40 @@
                     }]
                 }
             });
+        }
+
+        // 子账号管理
+        function renderUserList(){
+            let table = document.getElementById("userListTable");
+            let html = "";
+            userList.forEach(u => {
+                if(u.user === "admin"){
+                    html += `<tr><td>${u.user}</td><td>管理员</td><td>不可删除</td></tr>`;
+                } else {
+                    html += `<tr>
+                        <td>${u.user}</td>
+                        <td>子账号</td>
+                        <td><button class="del-user-btn" onclick="deleteUser('${u.user}')">删除该账号</button></td>
+                    </tr>`;
+                }
+            });
+            table.innerHTML = html;
+        }
+
+        function deleteUser(username){
+            if(username === "admin") return alert("admin不可删除");
+            if(!confirm(`确定要删除子账号【${username}】吗？\n该账号所有订单将被永久删除！`)) return;
+            
+            userList = userList.filter(u => u.user !== username);
+            delete allOrderData[username];
+            
+            localStorage.setItem("userList", JSON.stringify(userList));
+            localStorage.setItem("allOrderData", JSON.stringify(allOrderData));
+            
+            alert("删除成功！");
+            renderUserList();
+            renderOrder();
+            calcAllTotal();
         }
 
         function exportData() { alert("导出功能已触发"); }
