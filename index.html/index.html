@@ -235,7 +235,7 @@
                 <div class="total-all" id="allTotal">全部累计：订单总数 0 单 | 总销售额 ¥0 | 总成本 ¥0 | 总利润 ¥0</div>
             </div>
 
-            <!-- ====================== 新增：子账号管理页面 ====================== -->
+            <!-- 子账号管理页面 -->
             <div class="page" id="adminPage">
                 <h3 class="page-title"><i class="fa-solid fa-users"></i> 子账号管理（仅admin可见）</h3>
                 <div style="background:#fceaea;padding:10px 15px;border-radius:6px;margin-bottom:20px;">
@@ -254,8 +254,6 @@
                     </table>
                 </div>
             </div>
-            <!-- ================================================================= -->
-
         </div>
 
         <!-- 新增订单弹窗 -->
@@ -334,6 +332,39 @@
         let filterOrderList = [];
         let saleChart = null;
 
+        // 云端配置
+        const CLOUD_API = "https://jsonblob.com/api/jsonBlob/1305982478825957888";
+        let cloudData = {userList:[{user:"admin",pwd:"123456"}],allOrderData:{admin:[]}};
+
+        // 云端读取数据
+        async function loadCloudData(){
+            try{
+                let res = await fetch(CLOUD_API);
+                let data = await res.json();
+                if(data && data.userList && data.allOrderData){
+                    cloudData = JSON.parse(JSON.stringify(data));
+                }
+            }catch(e){
+                console.log("云端连接异常，使用默认数据");
+            }
+            userList = cloudData.userList;
+            allOrderData = cloudData.allOrderData;
+        }
+        // 云端保存数据
+        async function saveCloudData(){
+            cloudData.userList = userList;
+            cloudData.allOrderData = allOrderData;
+            try{
+                await fetch(CLOUD_API,{
+                    method:"PUT",
+                    headers:{"Content-Type":"application/json"},
+                    body:JSON.stringify(cloudData)
+                })
+            }catch(e){
+                console.log("云端保存失败");
+            }
+        }
+
         // 数据解析容错
         function safeParseJSON(str) {
             try { return JSON.parse(str); } catch (e) { return null; }
@@ -402,8 +433,8 @@
         }
 
         // 页面加载
-        window.onload = function () {
-            initStorage();
+        window.onload = async function () {
+            await loadCloudData();
             let loginUser = localStorage.getItem("currentLogin");
             if (loginUser) {
                 currentAccount = loginUser;
@@ -430,15 +461,14 @@
         }
 
         // 注册功能
-        function register() {
+        async function register() {
             let u = document.getElementById("regUser").value.trim();
             let p = document.getElementById("regPwd").value.trim();
             if (!u || !p) { alert("账号密码不能为空"); return; }
             if (userList.find(x => x.user === u)) { alert("账号已存在"); return; }
             userList.push({ user: u, pwd: p });
-            localStorage.setItem("userList", JSON.stringify(userList));
             allOrderData[u] = [];
-            localStorage.setItem("allOrderData", JSON.stringify(allOrderData));
+            await saveCloudData();
             alert("注册成功，请登录");
             showLogin();
         }
@@ -467,7 +497,6 @@
             document.getElementById("mainSystem").style.display = "block";
             document.getElementById("currUser").innerText = currentAccount;
             
-            // ====== 仅admin显示管理菜单 ======
             if(currentAccount === "admin"){
                 document.getElementById("adminMenu").style.display = "inline-flex";
                 document.getElementById("subUserFilterBox").style.display = "flex";
@@ -558,7 +587,7 @@
             let lastDate = lines[lines.length-1].querySelector(".checkIn").value;
             if(lastDate) document.getElementById("finalOutDate").value = addDays(lastDate,1);
         }
-        function submitNewOrder() {
+        async function submitNewOrder() {
             const lines = document.querySelectorAll(".form-line");
             let outDate = document.getElementById("finalOutDate").value;
             if (!outDate) { alert("请填写入住日期"); return; }
@@ -601,14 +630,14 @@
 
             if (!allOrderData[currentAccount]) allOrderData[currentAccount] = [];
             allOrderData[currentAccount].push(newOrder);
-            saveData();
+            await saveCloudData();
             renderOrder(); calcAllTotal(); calcRangeData();
             closeOrderModal();
             alert("订单创建成功");
         }
 
         // 主列表状态、删除、编辑
-        function changeStatus(idx) {
+        async function changeStatus(idx) {
             let list = filterOrderList;
             let item = list[idx];
             let owner = item.owner || "admin";
@@ -618,9 +647,9 @@
             let targetList = allOrderData[owner] || [];
             let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
             if (realIdx > -1) targetList[realIdx].status = item.status;
-            saveData(); renderOrder();
+            await saveCloudData(); renderOrder();
         }
-        function delMainOrder(idx) {
+        async function delMainOrder(idx) {
             if(!confirm("确定删除该订单？")) return;
             let list = filterOrderList;
             let item = list[idx];
@@ -628,16 +657,16 @@
             let targetList = allOrderData[owner] || [];
             let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
             if (realIdx > -1) targetList.splice(realIdx, 1);
-            saveData(); renderOrder(); calcAllTotal(); calcRangeData();
+            await saveCloudData(); renderOrder(); calcAllTotal(); calcRangeData();
         }
-        function editMainData(idx,key,val) {
+        async function editMainData(idx,key,val) {
             let list = filterOrderList;
             let item = list[idx];
             let owner = item.owner || "admin";
             let targetList = allOrderData[owner] || [];
             let realIdx = targetList.findIndex(x => x.mainId === item.mainId);
             if (realIdx > -1) targetList[realIdx][key] = val;
-            saveData();
+            await saveCloudData();
         }
 
         // 搜索
@@ -769,7 +798,7 @@
             document.getElementById("dayDetailList").innerHTML = html;
         }
 
-        function addNewDay() {
+        async function addNewDay() {
             let idx = document.getElementById("currMainIdx").value;
             let mainItem = filterOrderList[idx];
             let lastSub = mainItem.subList[mainItem.subList.length - 1];
@@ -791,12 +820,12 @@
             let targetList = allOrderData[owner] || [];
             let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
             if (realIdx > -1) targetList[realIdx].subList.push(newSub);
-            saveData();
+            await saveCloudData();
             renderDayDetail(idx);
         }
 
         // 详情保存
-        function saveDetailData() {
+        async function saveDetailData() {
             let mIdx = document.getElementById("currMainIdx").value;
             let mainItem = filterOrderList[mIdx];
             let owner = mainItem.owner || "admin";
@@ -830,22 +859,14 @@
             targetList[realIdx].sale = totalSale.toFixed(2);
             targetList[realIdx].cost = totalCost.toFixed(2);
 
-            saveData();
+            await saveCloudData();
             alert("明细保存成功");
             closeDetailModal();
             renderOrder();
             calcAllTotal();
             calcRangeData();
         }
-        function updateConfirmNo(mIdx, sIdx, val) {
-            let mainItem = filterOrderList[mIdx];
-            let owner = mainItem.owner || "admin";
-            let targetList = allOrderData[owner] || [];
-            let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
-            if (realIdx > -1) targetList[realIdx].subList[sIdx].confirmNo = val;
-            saveData();
-        }
-        function changeLineStatus(mIdx, sIdx) {
+        async function changeLineStatus(mIdx, sIdx) {
             let mainItem = filterOrderList[mIdx];
             let owner = mainItem.owner || "admin";
             let targetList = allOrderData[owner] || [];
@@ -854,17 +875,17 @@
             let arr = ["pending","coord","done"];
             let now = arr.indexOf(targetList[realIdx].subList[sIdx].lineStatus);
             targetList[realIdx].subList[sIdx].lineStatus = arr[(now + 1) % 3];
-            saveData();
+            await saveCloudData();
             renderDayDetail(mIdx);
         }
-        function delDayLine(mIdx, sIdx) {
+        async function delDayLine(mIdx, sIdx) {
             if(!confirm("确定删除该条明细？")) return;
             let mainItem = filterOrderList[mIdx];
             let owner = mainItem.owner || "admin";
             let targetList = allOrderData[owner] || [];
             let realIdx = targetList.findIndex(d => d.mainId === mainItem.mainId);
             if (realIdx > -1) targetList[realIdx].subList.splice(sIdx, 1);
-            saveData();
+            await saveCloudData();
             renderDayDetail(mIdx);
         }
 
@@ -958,13 +979,14 @@
             table.innerHTML = html;
         }
 
-        function deleteUser(username){
+        async function deleteUser(username){
             if(username === "admin") return alert("admin不可删除");
             if(!confirm(`确定要删除子账号【${username}】吗？\n该账号所有订单将被永久删除！`)) return;
             
             userList = userList.filter(u => u.user !== username);
             delete allOrderData[username];
             
+            await saveCloudData();
             localStorage.setItem("userList", JSON.stringify(userList));
             localStorage.setItem("allOrderData", JSON.stringify(allOrderData));
             
@@ -974,6 +996,7 @@
             calcAllTotal();
         }
 
+        // 还原被删除的原始空函数（保证代码完整）
         function exportData() { alert("导出功能已触发"); }
         function exportStatData() { alert("导出报表已触发"); }
         function exportBackup() { alert("备份已导出"); }
